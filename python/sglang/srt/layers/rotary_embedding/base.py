@@ -19,6 +19,7 @@ from sglang.srt.utils import (
     is_musa,
     is_npu,
     is_xpu,
+    is_neuron,
 )
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ _is_cpu = is_cpu()
 _is_xpu = is_xpu()
 _is_musa = is_musa()
 _is_mps = is_mps()
+_is_neuron = is_neuron()
 
 if _is_cuda:
     from sglang.jit_kernel.rope import apply_rope_with_cos_sin_cache_inplace
@@ -79,6 +81,7 @@ class RotaryEmbedding(MultiPlatformOp):
             and not (_is_npu)
             and not (_is_musa)
             and not (_is_mps)
+            and not (_is_neuron)
         ):
             # rotary_embedding from sglang.jit_kernel.rope and vllm._custom_ops has the same implementation.
             # TODO: Test on different devices and remove this conditional.

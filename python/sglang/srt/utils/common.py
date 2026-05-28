@@ -213,6 +213,19 @@ def is_mps() -> bool:
     return torch.backends.mps.is_available()
 
 
+@lru_cache(maxsize=1)
+def is_neuron() -> bool:
+    if not hasattr(torch, "neuron"):
+        return False
+
+    if not torch.neuron.is_available():
+        raise RuntimeError(
+            "torch_neuronx detected, but Neuron device is not available or visible."
+        )
+
+    return True
+
+
 def is_float4_e2m1fn_x2(dtype) -> bool:
     """Check if dtype is float4_e2m1fn_x2 and CUDA is available."""
     target_dtype = getattr(torch, "float4_e2m1fn_x2", None)
@@ -646,6 +659,13 @@ def get_available_gpu_memory(
         free_gpu_memory, total_gpu_memory = torch.musa.mem_get_info()
     elif device == "mps":
         free_gpu_memory = psutil.virtual_memory().available
+    elif device == "neuron":
+        import torch_neuronx
+
+        props = torch_neuronx.get_device_properties(str(gpu_id))
+        total = props.total_memory
+        used = torch_neuronx.memory_allocated(gpu_id)
+        free_gpu_memory = total - used
     else:
         from sglang.srt.platforms import current_platform
 
@@ -2037,7 +2057,12 @@ def get_device(device_id: Optional[int] = None) -> str:
             return "mps"
         return "mps:{}".format(device_id)
 
-    raise RuntimeError("No accelerator (CUDA, XPU, HPU, NPU, MUSA, MPS) is available.")
+    if is_neuron():
+        if device_id is None:
+            return "neuron"
+        return "neuron:{}".format(device_id)
+
+    raise RuntimeError("No accelerator (CUDA, XPU, HPU, NPU, MUSA, MPS, Neuron) is available.")
 
 
 @lru_cache(maxsize=1)
