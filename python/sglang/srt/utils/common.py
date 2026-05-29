@@ -3859,9 +3859,33 @@ def json_list_type(value):
 @contextmanager
 def maybe_reindex_device_id(gpu_id: int):
 
-    if envs.SGLANG_ONE_VISIBLE_DEVICE_PER_PROCESS.get() is False or not is_cuda_alike():
+    if envs.SGLANG_ONE_VISIBLE_DEVICE_PER_PROCESS.get() is False and not is_neuron():
         yield gpu_id
         return
+    
+    if is_neuron():
+        print("============ neuron reindexing ==========")
+        cores_per_device = int(os.environ.get("NEURON_LOGICAL_NC_CONFIG", "2"))
+        original_visible_cores = os.environ.get("NEURON_RT_VISIBLE_CORES")
+        start_core = gpu_id * cores_per_device
+        end_core = start_core + cores_per_device - 1
+        os.environ["NEURON_RT_VISIBLE_CORES"] = f"{start_core}-{end_core}"
+
+        logger.debug(
+            f"Set NEURON_RT_VISIBLE_CORES to {start_core}-{end_core} for device {gpu_id}"
+        )
+
+        yield 0
+
+        if original_visible_cores:
+            os.environ["NEURON_RT_VISIBLE_CORES"] = original_visible_cores
+        else:
+            del os.environ["NEURON_RT_VISIBLE_CORES"]
+        return 
+
+    if not is_cuda_alike():
+        yield gpu_id
+        return 
 
     original_cuda_visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
     if original_cuda_visible_devices:

@@ -56,6 +56,7 @@ from sglang.srt.utils import (
     is_npu,
     is_shm_available,
     is_xpu,
+    is_neuron
 )
 from sglang.srt.utils.custom_op import register_custom_op
 from sglang.srt.utils.network import get_local_ip_auto
@@ -64,6 +65,7 @@ _is_npu = is_npu()
 _is_cpu = is_cpu()
 _is_xpu = is_xpu()
 _is_musa = is_musa()
+_is_neuron = is_neuron()
 
 TensorMetadata = namedtuple("TensorMetadata", ["device", "dtype", "size"])
 
@@ -249,6 +251,7 @@ class GroupCoordinator:
         use_hpu_communicator: bool,
         use_xpu_communicator: bool,
         use_npu_communicator: bool,
+        use_neuron_communicator: bool,
         use_message_queue_broadcaster: bool = False,
         group_name: Optional[str] = None,
         gloo_timeout: timedelta = timedelta(seconds=120 * 60),
@@ -277,7 +280,11 @@ class GroupCoordinator:
             self.device = torch.device(f"xpu:{local_rank}")
         elif _is_musa:
             self.device = torch.device(f"musa:{local_rank}")
+        elif _is_neuron:
+            print("================== device using neuron ==================")
+            self.device = torch.device(f"neuron:{local_rank}")
         else:
+            print("================== device defaulting to CPU ==============")
             self.device = torch.device("cpu")
         self.device_module = torch.get_device_module(self.device)
 
@@ -333,6 +340,7 @@ class GroupCoordinator:
         self.use_hpu_communicator = use_hpu_communicator
         self.use_xpu_communicator = use_xpu_communicator
         self.use_npu_communicator = use_npu_communicator
+        self.use_neuron_communicator = use_neuron_communicator
         self.use_message_queue_broadcaster = use_message_queue_broadcaster
 
         # Lazy import to avoid documentation build error
@@ -424,6 +432,9 @@ class GroupCoordinator:
         from sglang.srt.distributed.device_communicators.npu_communicator import (
             NpuCommunicator,
         )
+        from sglang.srt.distributed.device_communicators.neuron_communicator import (
+            NeuronCommunicator,
+        )
         from sglang.srt.distributed.device_communicators.xpu_communicator import (
             XpuCommunicator,
         )
@@ -439,6 +450,10 @@ class GroupCoordinator:
         self.npu_communicator: Optional[NpuCommunicator] = None
         if use_npu_communicator and self.world_size > 1:
             self.npu_communicator = NpuCommunicator(group=self.device_group)
+
+        self.neuron_communicator: Optional[NeuronCommunicator] = None
+        if use_neuron_communicator and self.world_size > 1:
+            self.neuron_communicator = NeuronCommunicator(group=self.device_group)
 
         # Create message queue
         from sglang.srt.distributed.device_communicators.shm_broadcast import (
@@ -576,6 +591,7 @@ class GroupCoordinator:
             return input_
 
         if input_.is_cpu:
+            print("==========input is cpu=================")
             if is_shm_available(input_.dtype, self.world_size, self.local_size):
                 torch.ops.sgl_kernel.shm_allreduce(input_, REDUCE_OP_SUM)
             else:
@@ -591,12 +607,15 @@ class GroupCoordinator:
         if self.npu_communicator is not None and not self.npu_communicator.disabled:
             return self.npu_communicator.all_reduce(input_)
 
+        if self.neuron_communicator is not None and not self.neuron_communicator.disabled:
+            return self.neuron_communicator.all_reduce(input_)
+
         if self.pynccl_comm is not None and self.is_symmetric_memory_enabled():
             self.debug_check_symmetric_mempool(self, {"input": input_}, "all_reduce")
             with self.pynccl_comm.change_state(enable=True):
                 self.pynccl_comm.all_reduce(input_)
                 return input_
-
+        
         outplace_all_reduce_method = None
         if (
             self.ca_comm is not None
@@ -1416,6 +1435,7 @@ def init_world_group(
         use_hpu_communicator=False,
         use_xpu_communicator=False,
         use_npu_communicator=False,
+        use_neuron_communicator=False,
         group_name="world",
         recovered_rank=recovered_rank,
     )
@@ -1444,7 +1464,7 @@ def init_model_parallel_group(
         local_rank=local_rank,
         torch_distributed_backend=backend,
         use_pynccl=(
-            not (_is_npu or _is_xpu or backend == "mooncake")
+            not (_is_npu or _is_xpu or _is_neuron or backend == "mooncake")
             if use_pynccl is None
             else use_pynccl
         ),
@@ -1454,6 +1474,7 @@ def init_model_parallel_group(
         use_hpu_communicator=True,
         use_xpu_communicator=True,
         use_npu_communicator=True,
+        use_neuron_communicator=True,
         use_message_queue_broadcaster=use_message_queue_broadcaster,
         group_name=group_name,
         recovered_rank=recovered_rank,
